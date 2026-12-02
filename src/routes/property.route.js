@@ -4,23 +4,23 @@ import {
   createProperty,
   getAllProperties,
   getPropertyById,
+  getMyProperties,
   updateProperty,
   deleteProperty,
-  getMyProperties,
 } from "../controllers/property.controller.js";
 
 import { protect, authorizeRoles } from "../middleware/auth.middleware.js";
 
 const router = express.Router();
 
-// Public routes
 router.get("/", getAllProperties);
+
+// Owner's properties — keep before /:id
+router.get("/my-properties", protect, authorizeRoles("owner"), getMyProperties);
+
 router.get("/:id", getPropertyById);
 
-// Owner-only routes
 router.post("/", protect, authorizeRoles("owner"), createProperty);
-
-router.get("/my-properties", protect, authorizeRoles("owner"), getMyProperties);
 
 router.put("/:id", protect, authorizeRoles("owner"), updateProperty);
 
