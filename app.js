@@ -3,7 +3,7 @@ import cookieParser from "cookie-parser";
 import express from "express";
 import propertyRoutes from "./src/routes/property.route.js";
 import userRoutes from "./src/routes/user.route.js";
-
+import roomRoutes from "./src/routes/room.route.js";
 const app = express();
 
 // CORS configuration
@@ -32,6 +32,7 @@ app.get("/", (req, res) => {
 // User routes
 app.use("/api/users", userRoutes);
 app.use("/api/properties", propertyRoutes);
+app.use("/api/rooms", roomRoutes);
 
 // 404 handler
 app.use((req, res) => {

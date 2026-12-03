@@ -1,6 +1,6 @@
 import Property from '../model/property.model.js'
 import mongoose from 'mongoose';
-import User from '../model/user.model.js';
+
 
 export const createProperty = async (req, res) => {
   try {
@@ -154,8 +154,6 @@ export const getAllProperties = async (req, res) => {
   }
 };
 
-
-
 export const getPropertyById = async (req, res) => {
   try {
     const { id } = req.params;
@@ -198,7 +196,6 @@ export const getPropertyById = async (req, res) => {
     });
   }
 };
-
 
 export const getMyProperties= async (req, res) => {
   try {
@@ -290,7 +287,6 @@ export const updateProperty = async (req, res) => {
     });
   }
 };
-
 
 export const deleteProperty = async (req, res) => {
   try {
