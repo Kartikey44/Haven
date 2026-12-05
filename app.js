@@ -4,6 +4,9 @@ import express from "express";
 import propertyRoutes from "./src/routes/property.route.js";
 import userRoutes from "./src/routes/user.route.js";
 import roomRoutes from "./src/routes/room.route.js";
+import bookingRoutes from "./src/routes/booking.route.js";
+import paymentRoutes from "./src/routes/payment.route.js";
+import availabilityRoutes from "./src/routes/availability.routes.js"
 const app = express();
 
 // CORS configuration
@@ -33,6 +36,9 @@ app.get("/", (req, res) => {
 app.use("/api/users", userRoutes);
 app.use("/api/properties", propertyRoutes);
 app.use("/api/rooms", roomRoutes);
+app.use("/api/bookings", bookingRoutes);
+app.use("/api/payments", paymentRoutes);
+app.use("/api/availability  ", availabilityRoutes);
 
 // 404 handler
 app.use((req, res) => {

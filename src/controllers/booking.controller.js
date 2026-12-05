@@ -3,17 +3,19 @@ import mongoose from "mongoose";
 import Booking from "../model/booking.model.js";
 import Room from "../model/room.model.js";
 import Property from "../model/property.model.js";
-
+import RoomInventory from "../model/roomInventory.model.js";
 // ============================================
 // 1. CREATE BOOKING
 // ============================================
 
+
 export const createBooking = async (req, res) => {
+  let session;
+
   try {
     const { roomId, checkIn, checkOut, guests, roomsBooked, paymentMethod } =
       req.body;
 
-    // Validate required fields
     if (
       !roomId ||
       !checkIn ||
@@ -27,7 +29,6 @@ export const createBooking = async (req, res) => {
       });
     }
 
-    // Validate room ID
     if (!mongoose.Types.ObjectId.isValid(roomId)) {
       return res.status(400).json({
         success: false,
@@ -35,7 +36,6 @@ export const createBooking = async (req, res) => {
       });
     }
 
-    // Validate date format
     const isValidDate = (date) => {
       if (typeof date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
         return false;
@@ -62,7 +62,6 @@ export const createBooking = async (req, res) => {
     const today = new Date();
     today.setUTCHours(0, 0, 0, 0);
 
-    // Validate booking dates
     if (checkInDate < today) {
       return res.status(400).json({
         success: false,
@@ -77,7 +76,16 @@ export const createBooking = async (req, res) => {
       });
     }
 
-    // Validate guests and rooms
+    const numberOfNights =
+      (checkOutDate.getTime() - checkInDate.getTime()) / (24 * 60 * 60 * 1000);
+
+    if (numberOfNights > 90) {
+      return res.status(400).json({
+        success: false,
+        message: "Booking cannot exceed 90 nights.",
+      });
+    }
+
     const guestCount = Number(guests);
     const roomCount = Number(roomsBooked);
 
@@ -85,15 +93,15 @@ export const createBooking = async (req, res) => {
       !Number.isInteger(guestCount) ||
       !Number.isInteger(roomCount) ||
       guestCount < 1 ||
-      roomCount < 1
+      roomCount < 1 ||
+      roomCount > 20
     ) {
       return res.status(400).json({
         success: false,
-        message: "Guests and rooms must be positive integers.",
+        message: "Guests and rooms must be valid positive integers.",
       });
     }
 
-    // Validate payment method
     if (
       paymentMethod !== undefined &&
       !["online", "cash"].includes(paymentMethod)
@@ -104,7 +112,6 @@ export const createBooking = async (req, res) => {
       });
     }
 
-    // Find active room
     const room = await Room.findOne({
       _id: roomId,
       status: "active",
@@ -117,7 +124,6 @@ export const createBooking = async (req, res) => {
       });
     }
 
-    // Check published property
     const property = await Property.findOne({
       _id: room.property,
       status: "published",
@@ -130,7 +136,6 @@ export const createBooking = async (req, res) => {
       });
     }
 
-    // Validate room capacity
     const maxGuests = room.capacity * roomCount;
 
     if (guestCount > maxGuests) {
@@ -140,7 +145,6 @@ export const createBooking = async (req, res) => {
       });
     }
 
-    // Validate total inventory
     if (roomCount > room.totalRooms) {
       return res.status(400).json({
         success: false,
@@ -148,71 +152,44 @@ export const createBooking = async (req, res) => {
       });
     }
 
-    // Find bookings overlapping the requested dates
-    const existingBookings = await Booking.find({
-      room: roomId,
-      status: { $in: ["pending", "confirmed"] },
-      checkIn: { $lt: checkOutDate },
-      checkOut: { $gt: checkInDate },
-    }).select("checkIn checkOut roomsBooked");
-
-    // Calculate maximum occupancy on each requested night
-    let minimumAvailableRooms = room.totalRooms;
-
-    for (
-      let night = checkInDate.getTime();
-      night < checkOutDate.getTime();
-      night += 24 * 60 * 60 * 1000
-    ) {
-      const currentNight = night;
-
-      const reservedRooms = existingBookings.reduce((total, booking) => {
-        const bookingStart = booking.checkIn.getTime();
-        const bookingEnd = booking.checkOut.getTime();
-
-        if (bookingStart <= currentNight && bookingEnd > currentNight) {
-          return total + booking.roomsBooked;
-        }
-
-        return total;
-      }, 0);
-
-      const availableRooms = room.totalRooms - reservedRooms;
-
-      minimumAvailableRooms = Math.min(minimumAvailableRooms, availableRooms);
-    }
-
-    if (roomCount > minimumAvailableRooms) {
-      return res.status(409).json({
-        success: false,
-        message: "Not enough rooms available for the selected dates.",
-        availableRooms: Math.max(0, minimumAvailableRooms),
-      });
-    }
-
-    // Calculate nights and total price
-    const numberOfNights =
-      (checkOutDate.getTime() - checkInDate.getTime()) / (24 * 60 * 60 * 1000);
-
     const pricePerNight = room.pricePerNight;
-
     const totalPrice = pricePerNight * numberOfNights * roomCount;
 
-    // Create booking
-    const booking = await Booking.create({
-      user: req.user._id,
-      property: room.property,
-      room: room._id,
-      checkIn: checkInDate,
-      checkOut: checkOutDate,
-      guests: guestCount,
-      roomsBooked: roomCount,
-      numberOfNights,
-      pricePerNight,
-      totalPrice,
-      paymentMethod,
-      status: "pending",
-      paymentStatus: "pending",
+    session = await mongoose.startSession();
+
+    let booking;
+
+    await session.withTransaction(async () => {
+      await reserveRoomInventory({
+        room,
+        checkIn: checkInDate,
+        checkOut: checkOutDate,
+        roomsBooked: roomCount,
+        session,
+      });
+
+      const bookings = await Booking.create(
+        [
+          {
+            user: req.user._id,
+            property: room.property,
+            room: room._id,
+            checkIn: checkInDate,
+            checkOut: checkOutDate,
+            guests: guestCount,
+            roomsBooked: roomCount,
+            numberOfNights,
+            pricePerNight,
+            totalPrice,
+            paymentMethod,
+            status: "pending",
+            paymentStatus: "pending",
+          },
+        ],
+        { session },
+      );
+
+      booking = bookings[0];
     });
 
     return res.status(201).json({
@@ -230,12 +207,17 @@ export const createBooking = async (req, res) => {
       });
     }
 
-    return res.status(500).json({
+    return res.status(error.statusCode || 500).json({
       success: false,
-      message: "Unable to create booking.",
+      message: error.message || "Unable to create booking.",
     });
+  } finally {
+    if (session) {
+      await session.endSession();
+    }
   }
 };
+
 
 // ============================================
 // 2. GET MY BOOKINGS
@@ -367,7 +349,10 @@ export const getBookingById = async (req, res) => {
   }
 };
 
+
 export const cancelBooking = async (req, res) => {
+  let session;
+
   try {
     const { id } = req.params;
     const { cancellationReason } = req.body;
@@ -379,38 +364,6 @@ export const cancelBooking = async (req, res) => {
       });
     }
 
-    const booking = await Booking.findOne({
-      _id: id,
-      user: req.user._id,
-    });
-
-    if (!booking) {
-      return res.status(404).json({
-        success: false,
-        message: "Booking not found.",
-      });
-    }
-
-    if (!["pending", "confirmed"].includes(booking.status)) {
-      return res.status(400).json({
-        success: false,
-        message: `Booking cannot be cancelled because its status is ${booking.status}.`,
-      });
-    }
-
-    const today = new Date();
-    today.setUTCHours(0, 0, 0, 0);
-
-    const checkInDate = new Date(booking.checkIn);
-    checkInDate.setUTCHours(0, 0, 0, 0);
-
-    if (checkInDate <= today) {
-      return res.status(400).json({
-        success: false,
-        message: "Booking cannot be cancelled on or after the check-in date.",
-      });
-    }
-
     if (
       cancellationReason !== undefined &&
       (typeof cancellationReason !== "string" ||
@@ -418,30 +371,84 @@ export const cancelBooking = async (req, res) => {
     ) {
       return res.status(400).json({
         success: false,
-        message:
-          "Cancellation reason must be a string of up to 500 characters.",
+        message: "Cancellation reason must be a string of up to 500 characters.",
       });
     }
 
-    booking.status = "cancelled";
-    booking.cancellationReason = cancellationReason?.trim() || "";
+    session = await mongoose.startSession();
 
-    await booking.save();
+    let cancelledBooking;
+
+    await session.withTransaction(async () => {
+      const booking = await Booking.findOne({
+        _id: id,
+        user: req.user._id,
+      }).session(session);
+
+      if (!booking) {
+        const error = new Error("Booking not found.");
+        error.statusCode = 404;
+        throw error;
+      }
+
+      if (!["pending", "confirmed"].includes(booking.status)) {
+        const error = new Error(
+          `Booking cannot be cancelled because its status is ${booking.status}.`
+        );
+        error.statusCode = 400;
+        throw error;
+      }
+
+      const today = new Date();
+      today.setUTCHours(0, 0, 0, 0);
+
+      const checkInDate = new Date(booking.checkIn);
+      checkInDate.setUTCHours(0, 0, 0, 0);
+
+      if (checkInDate <= today) {
+        const error = new Error(
+          "Booking cannot be cancelled on or after the check-in date."
+        );
+        error.statusCode = 400;
+        throw error;
+      }
+
+      // Release reserved inventory
+      await releaseRoomInventory({
+        roomId: booking.room,
+        checkIn: booking.checkIn,
+        checkOut: booking.checkOut,
+        roomsBooked: booking.roomsBooked,
+        session,
+      });
+
+      booking.status = "cancelled";
+      booking.cancellationReason = cancellationReason?.trim() || "";
+
+      await booking.save({ session });
+
+      cancelledBooking = booking;
+    });
 
     return res.status(200).json({
       success: true,
-      message: "Booking cancelled successfully.",
-      booking,
+      message: "Booking cancelled and inventory released successfully.",
+      booking: cancelledBooking,
     });
   } catch (error) {
     console.error("Cancel booking error:", error);
 
-    return res.status(500).json({
+    return res.status(error.statusCode || 500).json({
       success: false,
-      message: "Failed to cancel booking.",
+      message: error.message || "Failed to cancel booking.",
     });
+  } finally {
+    if (session) {
+      await session.endSession();
+    }
   }
 };
+
 
 export const getOwnerBookings = async (req, res) => {
   try {
