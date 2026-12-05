@@ -1,9 +1,9 @@
 import mongoose from "mongoose";
-
 import Booking from "../model/booking.model.js";
 import Room from "../model/room.model.js";
 import Property from "../model/property.model.js";
-import RoomInventory from "../model/roomInventory.model.js";
+import User from "../model/user.model.js";
+
 import {
   reserveRoomInventory,
   releaseRoomInventory,
@@ -405,7 +405,8 @@ export const cancelBooking = async (req, res) => {
     ) {
       return res.status(400).json({
         success: false,
-        message: "Cancellation reason must be a string of up to 500 characters.",
+        message:
+          "Cancellation reason must be a string of up to 500 characters.",
       });
     }
 
@@ -427,7 +428,7 @@ export const cancelBooking = async (req, res) => {
 
       if (!["pending", "confirmed"].includes(booking.status)) {
         const error = new Error(
-          `Booking cannot be cancelled because its status is ${booking.status}.`
+          `Booking cannot be cancelled because its status is ${booking.status}.`,
         );
         error.statusCode = 400;
         throw error;
@@ -441,7 +442,7 @@ export const cancelBooking = async (req, res) => {
 
       if (checkInDate <= today) {
         const error = new Error(
-          "Booking cannot be cancelled on or after the check-in date."
+          "Booking cannot be cancelled on or after the check-in date.",
         );
         error.statusCode = 400;
         throw error;
@@ -474,7 +475,10 @@ export const cancelBooking = async (req, res) => {
 
     return res.status(error.statusCode || 500).json({
       success: false,
-      message: error.message || "Failed to cancel booking.",
+      message:
+        error.statusCode && error.statusCode < 500
+          ? error.message
+          : "Failed to cancel booking.",
     });
   } finally {
     if (session) {
@@ -552,11 +556,13 @@ export const getOwnerBookings = async (req, res) => {
   }
 };
 
+
 export const updateBookingStatus = async (req, res) => {
   try {
     const { id } = req.params;
     const { status } = req.body;
 
+    // Validate booking ID
     if (!mongoose.Types.ObjectId.isValid(id)) {
       return res.status(400).json({
         success: false,
@@ -564,6 +570,7 @@ export const updateBookingStatus = async (req, res) => {
       });
     }
 
+    // Validate requested status
     if (!["confirmed", "completed"].includes(status)) {
       return res.status(400).json({
         success: false,
@@ -571,6 +578,7 @@ export const updateBookingStatus = async (req, res) => {
       });
     }
 
+    // Find booking
     const booking = await Booking.findById(id);
 
     if (!booking) {
@@ -580,7 +588,7 @@ export const updateBookingStatus = async (req, res) => {
       });
     }
 
-    // Verify that the logged-in owner owns this booking's property
+    // Verify property ownership
     const property = await Property.findOne({
       _id: booking.property,
       owner: req.user._id,
@@ -593,12 +601,13 @@ export const updateBookingStatus = async (req, res) => {
       });
     }
 
-    // Validate status transitions
+    // Allowed booking status transitions
     const allowedTransitions = {
       pending: ["confirmed"],
       confirmed: ["completed"],
       cancelled: [],
       completed: [],
+      expired: [],
     };
 
     if (!allowedTransitions[booking.status]?.includes(status)) {
@@ -608,7 +617,7 @@ export const updateBookingStatus = async (req, res) => {
       });
     }
 
-    // Prevent completing a stay before checkout
+    // Prevent completing a booking before checkout
     if (status === "completed" && new Date() < booking.checkOut) {
       return res.status(400).json({
         success: false,
@@ -616,26 +625,55 @@ export const updateBookingStatus = async (req, res) => {
       });
     }
 
-    // Confirm online bookings only after payment is verified
-    if (
-      status === "confirmed" &&
-      booking.paymentMethod === "online" &&
-      booking.paymentStatus !== "paid"
-    ) {
+    // Online bookings are confirmed by payment processing
+    if (status === "confirmed" && booking.paymentMethod !== "cash") {
       return res.status(400).json({
         success: false,
-        message: "Online booking must be paid before confirmation.",
+        message:
+          "Online bookings are confirmed automatically after successful payment.",
       });
     }
 
-    booking.status = status;
+    // Prevent confirmation of an outdated reservation
+    if (status === "confirmed" && booking.checkOut <= new Date()) {
+      return res.status(400).json({
+        success: false,
+        message: "A booking cannot be confirmed after its check-out date.",
+      });
+    }
 
-    await booking.save();
+    // Atomic conditional update
+    const updatedBooking = await Booking.findOneAndUpdate(
+      {
+        _id: booking._id,
+        property: property._id,
+        status: booking.status,
+        paymentStatus: booking.paymentStatus,
+        paymentMethod: booking.paymentMethod,
+      },
+      {
+        $set: {
+          status,
+        },
+      },
+      {
+        new: true,
+        runValidators: true,
+      },
+    );
+
+    // Another operation may have changed the booking
+    if (!updatedBooking) {
+      return res.status(409).json({
+        success: false,
+        message: "Booking status has changed. Please refresh and try again.",
+      });
+    }
 
     return res.status(200).json({
       success: true,
       message: `Booking ${status} successfully.`,
-      booking,
+      booking: updatedBooking,
     });
   } catch (error) {
     console.error("Update booking status error:", error);
@@ -646,3 +684,4 @@ export const updateBookingStatus = async (req, res) => {
     });
   }
 };
+

@@ -3,9 +3,6 @@ import mongoose from "mongoose";
 import Payment from "../model/payment.model.js";
 import Booking from "../model/booking.model.js";
 
-
-
-
 const mockEnabled = () =>
   process.env.NODE_ENV !== "production" &&
   process.env.PAYMENT_MOCK_ENABLED === "true";
@@ -14,10 +11,6 @@ const hasExpired = (booking) =>
   booking.status === "expired" ||
   (booking.paymentMethod === "online" &&
     (!booking.expiresAt || booking.expiresAt.getTime() <= Date.now()));
-
-
-
-    
 
 export const createPayment = async (req, res) => {
   try {
@@ -142,10 +135,6 @@ export const createPayment = async (req, res) => {
     });
   }
 };
-
-
-
-
 
 export const processMockPayment = async (req, res) => {
   let session;
@@ -364,7 +353,6 @@ export const processMockPayment = async (req, res) => {
   }
 };
 
-
 export const getPaymentById = async (req, res) => {
   try {
     const { id } = req.params;
@@ -489,123 +477,6 @@ export const getPaymentHistory = async (req, res) => {
     });
   }
 };
-
-export const refundPayment = async (req, res) => {
-  let session;
-
-  try {
-    // Disable mock refunds in production
-    if (
-      process.env.NODE_ENV === "production" ||
-      process.env.PAYMENT_MOCK_ENABLED !== "true"
-    ) {
-      return res.status(403).json({
-        success: false,
-        message: "Mock refunds are disabled.",
-      });
-    }
-
-    const { id } = req.params;
-
-    if (!mongoose.Types.ObjectId.isValid(id)) {
-      return res.status(400).json({
-        success: false,
-        message: "Invalid payment ID.",
-      });
-    }
-
-    session = await mongoose.startSession();
-
-    let result;
-
-    await session.withTransaction(async () => {
-      const payment = await Payment.findOne({
-        _id: id,
-        user: req.user._id,
-      }).session(session);
-
-      if (!payment) {
-        const error = new Error("Payment not found.");
-        error.statusCode = 404;
-        throw error;
-      }
-
-      if (payment.status === "refunded") {
-        const error = new Error("This payment has already been refunded.");
-        error.statusCode = 400;
-        throw error;
-      }
-
-      if (payment.status !== "success") {
-        const error = new Error("Only successful payments can be refunded.");
-        error.statusCode = 400;
-        throw error;
-      }
-
-      const booking = await Booking.findOne({
-        _id: payment.booking,
-        user: req.user._id,
-      }).session(session);
-
-      if (!booking) {
-        const error = new Error("Associated booking not found.");
-        error.statusCode = 404;
-        throw error;
-      }
-
-      if (booking.status !== "cancelled" || booking.paymentStatus !== "paid") {
-        const error = new Error(
-          "Refund is allowed only for cancelled bookings with paid status.",
-        );
-        error.statusCode = 400;
-        throw error;
-      }
-
-      // Simulate successful refund
-      payment.status = "refunded";
-      payment.refundedAt = new Date();
-
-      booking.paymentStatus = "refunded";
-
-      await payment.save({ session });
-      await booking.save({ session });
-
-      result = {
-        payment: {
-          _id: payment._id,
-          transactionId: payment.transactionId,
-          amount: payment.amount,
-          currency: payment.currency,
-          status: payment.status,
-          refundedAt: payment.refundedAt,
-        },
-        booking: {
-          _id: booking._id,
-          status: booking.status,
-          paymentStatus: booking.paymentStatus,
-        },
-      };
-    });
-
-    return res.status(200).json({
-      success: true,
-      message: "Mock refund processed successfully.",
-      ...result,
-    });
-  } catch (error) {
-    console.error("Refund payment error:", error);
-
-    return res.status(error.statusCode || 500).json({
-      success: false,
-      message: error.statusCode ? error.message : "Failed to process refund.",
-    });
-  } finally {
-    if (session) {
-      await session.endSession();
-    }
-  }
-};
-
 
 export const refundPayment = async (req, res) => {
   let session;

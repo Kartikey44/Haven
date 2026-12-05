@@ -8,65 +8,61 @@ const cookieOptions = {
   maxAge: 7 * 24 * 60 * 60 * 1000,
 };
 
+
 export const registerUser = async (req, res) => {
-  console.log("========== REGISTER USER STARTED ==========");
-
   try {
-    console.log("STEP 1: Register controller called");
-
-    const { firstName, lastName, password, email, role, profileImage } =
-      req.body;
-
-    console.log("STEP 2: Request body received");
-    console.log("Email:", email);
-    console.log("Role:", role);
-    console.log("Password received:", Boolean(password));
+    const { firstName, lastName, password, email } = req.body;
 
     // Validate required fields
-    if (!firstName || !lastName || !password || !email) {
+    if (
+      typeof firstName !== "string" ||
+      typeof lastName !== "string" ||
+      typeof email !== "string" ||
+      typeof password !== "string" ||
+      !firstName.trim() ||
+      !lastName.trim() ||
+      !email.trim() ||
+      !password
+    ) {
       return res.status(400).json({
         success: false,
-        message: "All required fields must be provided",
+        message: "All required fields must be provided.",
       });
     }
 
-    console.log("STEP 3: Checking existing user");
     const normalizedEmail = email.trim().toLowerCase();
-    const userExists = await User.findOne({ email: normalizedEmail });
+
+    // Check existing account
+    const userExists = await User.findOne({
+      email: normalizedEmail,
+    });
 
     if (userExists) {
       return res.status(409).json({
         success: false,
-        message: "User already exists!",
+        message: "User already exists.",
       });
     }
 
-    console.log("STEP 4: Creating user");
-
-    // Pass original password.
-    // Mongoose validates and hashes it through pre-save middleware.
+    // Create customer account
     const user = await User.create({
-      firstName,
-      lastName,
+      firstName: firstName.trim(),
+      lastName: lastName.trim(),
       email: normalizedEmail,
       password,
-      role: role || "customer",
-      profileImage,
+      role: "customer",
     });
 
-    console.log("SUCCESS: User created");
-
-    // Generate JWT
+    // Generate authentication token
     const token = generateToken(user._id);
 
     res.cookie("token", token, cookieOptions);
 
-    console.log("STEP 5: JWT generated");
-
     return res.status(201).json({
       success: true,
-      message: "User registered successfully",
+      message: "User registered successfully.",
       token,
+
       user: {
         id: user._id,
         firstName: user.firstName,
@@ -77,7 +73,7 @@ export const registerUser = async (req, res) => {
       },
     });
   } catch (error) {
-    console.error("REGISTER USER ERROR:", error);
+    console.error("Register user error:", error.message);
 
     if (error.name === "ValidationError") {
       return res.status(400).json({
@@ -89,18 +85,17 @@ export const registerUser = async (req, res) => {
     if (error.code === 11000) {
       return res.status(409).json({
         success: false,
-        message: "Email already exists",
+        message: "Email already exists.",
       });
     }
 
     return res.status(500).json({
       success: false,
-      message: "Internal server error",
+      message: "Internal server error.",
     });
-  } finally {
-    console.log("========== REGISTER USER FINISHED ==========");
   }
 };
+
 
 export const loginUser = async (req, res) => {
   console.log("========== LOGIN USER STARTED ==========");
@@ -239,25 +234,46 @@ export const profileUser = async (req, res) => {
   }
 };
 
+
 export const updateProfile = async (req, res) => {
   try {
-    const { firstName, lastName, profileImage } = req.body;
+    const { firstName, lastName } = req.body;
+
+    if (firstName === undefined && lastName === undefined) {
+      return res.status(400).json({
+        success: false,
+        message: "Please provide fields to update.",
+      });
+    }
+
     if (firstName !== undefined) {
+      if (typeof firstName !== "string" || !firstName.trim()) {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid first name.",
+        });
+      }
+
       req.user.firstName = firstName.trim();
     }
 
     if (lastName !== undefined) {
+      if (typeof lastName !== "string" || !lastName.trim()) {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid last name.",
+        });
+      }
+
       req.user.lastName = lastName.trim();
     }
 
-    if (profileImage !== undefined) {
-      req.user.profileImage = profileImage;
-    }
     await req.user.save();
 
     return res.status(200).json({
       success: true,
       message: "Profile updated successfully.",
+
       user: {
         id: req.user._id,
         firstName: req.user.firstName,
@@ -271,15 +287,20 @@ export const updateProfile = async (req, res) => {
   } catch (error) {
     console.error("Update profile error:", error.message);
 
+    if (error.name === "ValidationError") {
+      return res.status(400).json({
+        success: false,
+        message: error.message,
+      });
+    }
+
     return res.status(500).json({
       success: false,
       message: "Unable to update profile.",
     });
   }
-  finally {
-    console.log("PROFILE UPDATION FINISHED");
-  }
-}
+};
+
 
 export const forgetPassword = async (req, res) => {
   try {
@@ -292,19 +313,19 @@ export const forgetPassword = async (req, res) => {
       });
 
     }
-    if (newPassword != confirmPassword) {
+    if (newPassword !== confirmPassword) {
       return res.status(400).json({
         success: false,
         message: "Password do not match",
       });
     }
-    if (newPassword == currentPassword) {
+    if (newPassword === currentPassword) {
       return res.status(400).json({
         success: false,
         message: "New password must be different from current password. ",
       });
     }
-      const user = await User.findById(req.user._id).select(+password);
+      const user = await User.findById(req.user._id).select("+password");
        if (!user) {
          return res.status(404).json({
            success: false,

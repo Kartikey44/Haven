@@ -37,8 +37,14 @@ const UserSchema = new mongoose.Schema(
       select: false,
     },
     profileImage: {
-      type: String,
-      default: " ",
+      url: {
+        type: String,
+        default: "",
+      },
+      publicId: {
+        type: String,
+        default: "",
+      },
     },
     role: {
       type: String,

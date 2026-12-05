@@ -6,6 +6,7 @@ const propertySchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: "User",
       required: true,
+      immutable: true,
     },
     title: {
       type: String,
@@ -62,19 +63,40 @@ const propertySchema = new mongoose.Schema(
       },
     ],
 
-    images: [
-      {
-        url: {
-          type: String,
-          required: true,
+    images: {
+      type: [
+        {
+          url: {
+            type: String,
+            required: true,
+            trim: true,
+          },
+
+          publicId: {
+            type: String,
+            required: true,
+            trim: true,
+          },
         },
-        publicId: String,
+      ],
+
+      default: [],
+
+      validate: {
+        validator: function (images) {
+          return images.length <= 10;
+        },
+        message: "Maximum 10 images are allowed per property.",
       },
-    ],
+    },
     maxGuests: {
       type: Number,
       required: true,
       min: 1,
+      validate: {
+        validator: Number.isSafeInteger,
+        message: "Guest capacity must be a positive integer.",
+      },
     },
     pricePerNight: {
       type: Number,

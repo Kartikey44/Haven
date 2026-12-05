@@ -2,40 +2,29 @@ import Property from '../model/property.model.js'
 import mongoose from 'mongoose';
 
 
+
 export const createProperty = async (req, res) => {
   try {
-    console.log("================ PROPERY CREATION STARTED ======================");
     const {
       title,
       description,
       propertyType,
       location,
       amenities,
-      images,
       maxGuests,
-      status,
-      pricePerNight
+      pricePerNight,
     } = req.body;
-    const propertyData = {
-      title,
-      description,
-      propertyType,
-      location,
-      amenities,
-      images,
-      maxGuests,
-      pricePerNight
-    }
-    console.log("Property Data : ", propertyData);
+
+    // Validate required fields
     if (
       !title ||
       !description ||
-      !status||
       !location?.address ||
       !location?.city ||
       !location?.state ||
       !location?.country ||
-      !maxGuests ||
+      !location?.postalCode ||
+      maxGuests === undefined ||
       pricePerNight === undefined
     ) {
       return res.status(400).json({
@@ -43,29 +32,39 @@ export const createProperty = async (req, res) => {
         message: "Please provide all required property details.",
       });
     }
+
+    const guestCount = Number(maxGuests);
+    const price = Number(pricePerNight);
+
+    // Validate capacity and price
     if (
-      !Number.isFinite(Number(maxGuests)) ||
-      Number(maxGuests) < 1 ||
-      !Number.isFinite(Number(pricePerNight)) ||
-      Number(pricePerNight) < 0
+      !Number.isSafeInteger(guestCount) ||
+      guestCount < 1 ||
+      pricePerNight === null ||
+      pricePerNight === "" ||
+      !Number.isFinite(price) ||
+      price < 0
     ) {
       return res.status(400).json({
         success: false,
         message: "Invalid guest capacity or property price.",
       });
-    } const property = await Property.create({
+    }
+
+    // Create property without images
+    const property = await Property.create({
       owner: req.user._id,
       title,
       description,
-      status,
       propertyType,
       location,
       amenities,
-      images,
-      maxGuests: Number(maxGuests),
-      pricePerNight: Number(pricePerNight),
+      maxGuests: guestCount,
+      pricePerNight: price,
+      images: [],
+      status: "draft",
     });
-    console.log("============== PROPERTY CREATED SUCCESSFULLY ===========");
+
     return res.status(201).json({
       success: true,
       message: "Property created successfully.",
@@ -74,7 +73,7 @@ export const createProperty = async (req, res) => {
   } catch (error) {
     console.error("Create property error:", error.message);
 
-    if (error.name === "ValidationError") {
+    if (error.name === "ValidationError" || error.name === "CastError") {
       return res.status(400).json({
         success: false,
         message: error.message,
@@ -86,10 +85,8 @@ export const createProperty = async (req, res) => {
       message: "Unable to create property.",
     });
   }
-  finally {
-    console.log("====================== PROPERTY CREATION FINISHED ===================");
-  }
-}
+};
+
 
 export const getAllProperties = async (req, res) => {
   try {
@@ -244,17 +241,16 @@ export const updateProperty = async (req, res) => {
     }
 
     // Allowed fields for updating
-    const allowedFields = [
-      "title",
-      "description",
-      "propertyType",
-      "location",
-      "amenities",
-      "images",
-      "maxGuests",
-      "pricePerNight",
-      "status",
-    ];
+   const allowedFields = [
+     "title",
+     "description",
+     "propertyType",
+     "location",
+     "amenities",
+     "maxGuests",
+     "pricePerNight",
+     "status",
+   ];
 
     // Update only permitted fields
     allowedFields.forEach((field) => {
@@ -288,11 +284,12 @@ export const updateProperty = async (req, res) => {
   }
 };
 
+
+
 export const deleteProperty = async (req, res) => {
   try {
     const { id } = req.params;
 
-    // Validate MongoDB ObjectId
     if (!mongoose.Types.ObjectId.isValid(id)) {
       return res.status(400).json({
         success: false,
@@ -300,32 +297,41 @@ export const deleteProperty = async (req, res) => {
       });
     }
 
-    // Find property owned by the logged-in user
-    const property = await Property.findOne({
-      _id: id,
-      owner: req.user._id,
-    });
+    const property = await Property.findOneAndUpdate(
+      {
+        _id: id,
+        owner: req.user._id,
+      },
+      {
+        $set: {
+          status: "inactive",
+        },
+      },
+      {
+        new: true,
+        runValidators: true,
+      },
+    );
 
     if (!property) {
       return res.status(404).json({
         success: false,
-        message: "Property not found or you are not authorized to delete it.",
+        message: "Property not found or access denied.",
       });
     }
 
-    // Delete property
-    await Property.findByIdAndDelete(id);
-
     return res.status(200).json({
       success: true,
-      message: "Property deleted successfully.",
+      message: "Property deactivated successfully.",
+      property,
     });
   } catch (error) {
     console.error("Delete property error:", error.message);
 
     return res.status(500).json({
       success: false,
-      message: "Unable to delete property.",
+      message: "Unable to deactivate property.",
     });
   }
 };
+

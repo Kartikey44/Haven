@@ -1,37 +1,56 @@
-import mongoose from 'mongoose'
-import Property from './property.model.js';
-const roomSchema = mongoose.    Schema({
+import mongoose from "mongoose";
+
+const roomSchema = new mongoose.Schema(
+  {
     property: {
-        type: mongoose.Schema.Types.ObjectId,
-        ref: Property,
-        required: true,
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Property",
+      required: true,
+      immutable: true,
     },
+
     name: {
-        type: String,
-        required: true,
-        trim:true
+      type: String,
+      required: true,
+      trim: true,
+      maxlength: 100,
     },
-    descriprion: {
-        type: String,
-        requied: true,
-        trim: true,
+
+    description: {
+      type: String,
+      required: true,
+      trim: true,
     },
+
     bedType: {
-        type: String,
-        enum: ["single ", "double", "king", "queen", "twin", "bunk"],
-        required:true
+      type: String,
+      enum: ["single", "double", "king", "queen", "twin", "bunk"],
+      required: true,
     },
+
     bedCount: {
-        type: Number,
-        required: true,
-        min:1
+      type: Number,
+      required: true,
+      min: 1,
+
+      validate: {
+        validator: Number.isSafeInteger,
+        message: "Bed count must be a positive integer.",
+      },
     },
+
     capacity: {
-        type: Number,
-        required: true,
-        min:1
+      type: Number,
+      required: true,
+      min: 1,
+
+      validate: {
+        validator: Number.isSafeInteger,
+        message: "Room capacity must be a positive integer.",
+      },
     },
-  pricePerNight: {
+
+    pricePerNight: {
       type: Number,
       required: true,
       min: 0,
@@ -41,6 +60,11 @@ const roomSchema = mongoose.    Schema({
       type: Number,
       required: true,
       min: 1,
+
+      validate: {
+        validator: Number.isSafeInteger,
+        message: "Total rooms must be a positive integer.",
+      },
     },
 
     amenities: [
@@ -50,15 +74,32 @@ const roomSchema = mongoose.    Schema({
       },
     ],
 
-    images: [
-      {
-        url: {
-          type: String,
-          required: true,
+    images: {
+      type: [
+        {
+          url: {
+            type: String,
+            required: true,
+            trim: true,
+          },
+
+          publicId: {
+            type: String,
+            required: true,
+            trim: true,
+          },
         },
-        publicId: String,
+      ],
+
+      default: [],
+
+      validate: {
+        validator: function (images) {
+          return images.length <= 5;
+        },
+        message: "Maximum 5 images are allowed per room.",
       },
-    ],
+    },
 
     status: {
       type: String,
@@ -68,15 +109,10 @@ const roomSchema = mongoose.    Schema({
   },
   {
     timestamps: true,
-  }
+  },
 );
 
-// Prevent duplicate room type names within the same property
-roomSchema.index(
-  { property: 1, name: 1 },
-  { unique: true }
-);
+// Prevent duplicate room categories within a property
+roomSchema.index({ property: 1, name: 1 }, { unique: true });
 
-const Room = mongoose.model("Room", roomSchema);
-
-export default Room;
+export default mongoose.model("Room", roomSchema);
