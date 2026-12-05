@@ -18,18 +18,20 @@ const paymentSchema = new mongoose.Schema(
       type: String,
       required: true,
       unique: true,
+      immutable: true,
     },
 
     amount: {
       type: Number,
       required: true,
       min: 0,
+      immutable: true,
     },
 
     currency: {
       type: String,
-      default: "INR",
       enum: ["INR"],
+      default: "INR",
     },
 
     provider: {
@@ -63,8 +65,29 @@ const paymentSchema = new mongoose.Schema(
   },
 );
 
-paymentSchema.index({ user: 1, createdAt: -1 });
-paymentSchema.index({ booking: 1, createdAt: -1 });
+// Optimize customer payment history
+paymentSchema.index({
+  user: 1,
+  createdAt: -1,
+});
+
+// Optimize booking payment history
+paymentSchema.index({
+  booking: 1,
+  createdAt: -1,
+});
+
+// Prevent multiple successful or refunded payments
+// for the same booking
+paymentSchema.index(
+  { booking: 1 },
+  {
+    unique: true,
+    partialFilterExpression: {
+      status: { $in: ["success", "refunded"] },
+    },
+  },
+);
 
 const Payment = mongoose.model("Payment", paymentSchema);
 

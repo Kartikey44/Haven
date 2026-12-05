@@ -3,8 +3,32 @@ import mongoose from "mongoose";
 import Payment from "../model/payment.model.js";
 import Booking from "../model/booking.model.js";
 
+
+
+
+const mockEnabled = () =>
+  process.env.NODE_ENV !== "production" &&
+  process.env.PAYMENT_MOCK_ENABLED === "true";
+
+const hasExpired = (booking) =>
+  booking.status === "expired" ||
+  (booking.paymentMethod === "online" &&
+    (!booking.expiresAt || booking.expiresAt.getTime() <= Date.now()));
+
+
+
+    
+
 export const createPayment = async (req, res) => {
   try {
+    // Disable mock payments in production
+    if (!mockEnabled()) {
+      return res.status(403).json({
+        success: false,
+        message: "Mock payments are disabled.",
+      });
+    }
+
     const { bookingId } = req.body;
 
     // Validate booking ID
@@ -15,7 +39,7 @@ export const createPayment = async (req, res) => {
       });
     }
 
-    // Find booking belonging to the logged-in customer
+    // Find booking belonging to customer
     const booking = await Booking.findOne({
       _id: bookingId,
       user: req.user._id,
@@ -25,6 +49,17 @@ export const createPayment = async (req, res) => {
       return res.status(404).json({
         success: false,
         message: "Booking not found.",
+      });
+    }
+
+    // Check booking expiry
+    if (
+      booking.status === "expired" ||
+      (booking.status === "pending" && hasExpired(booking))
+    ) {
+      return res.status(409).json({
+        success: false,
+        message: "Booking has expired. Please create a new booking.",
       });
     }
 
@@ -50,20 +85,28 @@ export const createPayment = async (req, res) => {
       });
     }
 
-    // Prevent another attempt if payment has already succeeded
+    // Prevent duplicate successful payments
     const successfulPayment = await Payment.findOne({
       booking: booking._id,
       status: "success",
     });
 
     if (successfulPayment) {
-      return res.status(400).json({
+      return res.status(409).json({
         success: false,
         message: "A successful payment already exists for this booking.",
       });
     }
 
-    // Generate unique transaction ID
+    // Recheck expiry before creating payment
+    if (hasExpired(booking)) {
+      return res.status(409).json({
+        success: false,
+        message: "Booking payment deadline has passed.",
+      });
+    }
+
+    // Generate transaction ID
     const transactionId = `NIWAS-${crypto.randomUUID()}`;
 
     // Create payment record
@@ -87,6 +130,7 @@ export const createPayment = async (req, res) => {
         amount: payment.amount,
         currency: payment.currency,
         status: payment.status,
+        expiresAt: booking.expiresAt,
       },
     });
   } catch (error) {
@@ -101,15 +145,14 @@ export const createPayment = async (req, res) => {
 
 
 
+
+
 export const processMockPayment = async (req, res) => {
   let session;
 
   try {
-    // Never allow simulated payments in production
-    if (
-      process.env.NODE_ENV === "production" ||
-      process.env.PAYMENT_MOCK_ENABLED !== "true"
-    ) {
+    // Disable mock payments in production
+    if (!mockEnabled()) {
       return res.status(403).json({
         success: false,
         message: "Mock payments are disabled.",
@@ -119,6 +162,7 @@ export const processMockPayment = async (req, res) => {
     const { id } = req.params;
     const { outcome, failureReason } = req.body;
 
+    // Validate payment ID
     if (!mongoose.Types.ObjectId.isValid(id)) {
       return res.status(400).json({
         success: false,
@@ -126,6 +170,7 @@ export const processMockPayment = async (req, res) => {
       });
     }
 
+    // Validate payment outcome
     if (!["success", "failed"].includes(outcome)) {
       return res.status(400).json({
         success: false,
@@ -133,6 +178,7 @@ export const processMockPayment = async (req, res) => {
       });
     }
 
+    // Validate failure reason
     if (
       failureReason !== undefined &&
       (typeof failureReason !== "string" || failureReason.trim().length > 500)
@@ -148,6 +194,7 @@ export const processMockPayment = async (req, res) => {
     let result;
 
     await session.withTransaction(async () => {
+      // Find payment belonging to customer
       const payment = await Payment.findOne({
         _id: id,
         user: req.user._id,
@@ -159,14 +206,17 @@ export const processMockPayment = async (req, res) => {
         throw error;
       }
 
+      // Prevent processing an existing payment
       if (payment.status !== "created") {
         const error = new Error(
           `Payment cannot be processed because its status is ${payment.status}.`,
         );
+
         error.statusCode = 400;
         throw error;
       }
 
+      // Find associated booking
       const booking = await Booking.findOne({
         _id: payment.booking,
         user: req.user._id,
@@ -178,16 +228,71 @@ export const processMockPayment = async (req, res) => {
         throw error;
       }
 
-      if (booking.status !== "pending" || booking.paymentStatus === "paid") {
+      // Validate booking expiry
+      if (
+        booking.status === "expired" ||
+        (booking.status === "pending" && hasExpired(booking))
+      ) {
+        const error = new Error(
+          "Booking has expired. Payment cannot be processed.",
+        );
+
+        error.statusCode = 409;
+        throw error;
+      }
+
+      // Validate booking status
+      if (
+        booking.status !== "pending" ||
+        !["pending", "failed"].includes(booking.paymentStatus)
+      ) {
         const error = new Error(
           "This booking is no longer eligible for payment.",
         );
+
         error.statusCode = 400;
+        throw error;
+      }
+
+      // Validate payment integrity
+      if (
+        booking.paymentMethod !== "online" ||
+        payment.provider !== "mock" ||
+        payment.currency !== "INR" ||
+        payment.amount !== booking.totalPrice
+      ) {
+        const error = new Error("Payment details do not match the booking.");
+
+        error.statusCode = 409;
+        throw error;
+      }
+
+      // Prevent duplicate successful payments
+      const successfulPayment = await Payment.findOne({
+        booking: booking._id,
+        status: "success",
+      }).session(session);
+
+      if (successfulPayment) {
+        const error = new Error(
+          "A successful payment already exists for this booking.",
+        );
+
+        error.statusCode = 409;
+        throw error;
+      }
+
+      // Final expiry validation
+      if (hasExpired(booking)) {
+        const error = new Error("Booking payment deadline has passed.");
+
+        error.statusCode = 409;
         throw error;
       }
 
       payment.processedAt = new Date();
 
+      // Process successful payment
       if (outcome === "success") {
         payment.status = "success";
         payment.failureReason = undefined;
@@ -195,13 +300,16 @@ export const processMockPayment = async (req, res) => {
         booking.paymentStatus = "paid";
         booking.status = "confirmed";
       } else {
+        // Process failed payment
         payment.status = "failed";
+
         payment.failureReason =
           failureReason?.trim() || "Simulated payment failure.";
 
         booking.paymentStatus = "failed";
       }
 
+      // Save payment and booking atomically
       await payment.save({ session });
       await booking.save({ session });
 
@@ -215,10 +323,12 @@ export const processMockPayment = async (req, res) => {
           failureReason: payment.failureReason,
           processedAt: payment.processedAt,
         },
+
         booking: {
           _id: booking._id,
           status: booking.status,
           paymentStatus: booking.paymentStatus,
+          expiresAt: booking.expiresAt,
         },
       };
     });
@@ -234,6 +344,13 @@ export const processMockPayment = async (req, res) => {
   } catch (error) {
     console.error("Process mock payment error:", error);
 
+    if (error.code === 11000) {
+      return res.status(409).json({
+        success: false,
+        message: "Payment conflict. Please refresh the booking details.",
+      });
+    }
+
     return res.status(error.statusCode || 500).json({
       success: false,
       message: error.statusCode
@@ -246,6 +363,7 @@ export const processMockPayment = async (req, res) => {
     }
   }
 };
+
 
 export const getPaymentById = async (req, res) => {
   try {
@@ -264,7 +382,7 @@ export const getPaymentById = async (req, res) => {
     }).populate({
       path: "booking",
       select:
-        "checkIn checkOut guests roomsBooked numberOfNights totalPrice status paymentStatus property room",
+        "checkIn checkOut guests roomsBooked numberOfNights totalPrice status paymentStatus paymentMethod expiresAt property room",
       populate: [
         {
           path: "property",
@@ -332,7 +450,7 @@ export const getPaymentHistory = async (req, res) => {
         .populate({
           path: "booking",
           select:
-            "checkIn checkOut totalPrice status paymentStatus property room",
+            "checkIn checkOut totalPrice status paymentStatus paymentMethod expiresAt property room",
           populate: [
             {
               path: "property",
@@ -461,6 +579,141 @@ export const refundPayment = async (req, res) => {
           status: payment.status,
           refundedAt: payment.refundedAt,
         },
+        booking: {
+          _id: booking._id,
+          status: booking.status,
+          paymentStatus: booking.paymentStatus,
+        },
+      };
+    });
+
+    return res.status(200).json({
+      success: true,
+      message: "Mock refund processed successfully.",
+      ...result,
+    });
+  } catch (error) {
+    console.error("Refund payment error:", error);
+
+    return res.status(error.statusCode || 500).json({
+      success: false,
+      message: error.statusCode ? error.message : "Failed to process refund.",
+    });
+  } finally {
+    if (session) {
+      await session.endSession();
+    }
+  }
+};
+
+
+export const refundPayment = async (req, res) => {
+  let session;
+
+  try {
+    // Disable mock refunds in production
+    if (!mockEnabled()) {
+      return res.status(403).json({
+        success: false,
+        message: "Mock refunds are disabled.",
+      });
+    }
+
+    const { id } = req.params;
+
+    // Validate payment ID
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid payment ID.",
+      });
+    }
+
+    session = await mongoose.startSession();
+
+    let result;
+
+    await session.withTransaction(async () => {
+      // Find payment belonging to the customer
+      const payment = await Payment.findOne({
+        _id: id,
+        user: req.user._id,
+      }).session(session);
+
+      if (!payment) {
+        const error = new Error("Payment not found.");
+        error.statusCode = 404;
+        throw error;
+      }
+
+      // Prevent duplicate refunds
+      if (payment.status === "refunded") {
+        const error = new Error("This payment has already been refunded.");
+        error.statusCode = 400;
+        throw error;
+      }
+
+      // Only successful payments can be refunded
+      if (payment.status !== "success") {
+        const error = new Error("Only successful payments can be refunded.");
+        error.statusCode = 400;
+        throw error;
+      }
+
+      // Find associated booking
+      const booking = await Booking.findOne({
+        _id: payment.booking,
+        user: req.user._id,
+      }).session(session);
+
+      if (!booking) {
+        const error = new Error("Associated booking not found.");
+        error.statusCode = 404;
+        throw error;
+      }
+
+      // Validate booking eligibility
+      if (booking.status !== "cancelled" || booking.paymentStatus !== "paid") {
+        const error = new Error(
+          "Refund is allowed only for cancelled bookings with paid status.",
+        );
+        error.statusCode = 400;
+        throw error;
+      }
+
+      // Validate payment integrity
+      if (
+        payment.provider !== "mock" ||
+        booking.paymentMethod !== "online" ||
+        payment.amount !== booking.totalPrice ||
+        payment.currency !== "INR"
+      ) {
+        const error = new Error("Payment details do not match the booking.");
+        error.statusCode = 409;
+        throw error;
+      }
+
+      // Simulate successful refund
+      payment.status = "refunded";
+      payment.refundedAt = new Date();
+
+      // Update booking payment status
+      booking.paymentStatus = "refunded";
+
+      // Save both documents atomically
+      await payment.save({ session });
+      await booking.save({ session });
+
+      result = {
+        payment: {
+          _id: payment._id,
+          transactionId: payment.transactionId,
+          amount: payment.amount,
+          currency: payment.currency,
+          status: payment.status,
+          refundedAt: payment.refundedAt,
+        },
+
         booking: {
           _id: booking._id,
           status: booking.status,

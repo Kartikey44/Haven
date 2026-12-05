@@ -63,7 +63,7 @@ const bookingSchema = new mongoose.Schema(
 
     status: {
       type: String,
-      enum: ["pending", "confirmed", "cancelled", "completed"],
+      enum: ["pending", "confirmed", "cancelled", "completed", "expired"],
       default: "pending",
     },
 
@@ -76,6 +76,12 @@ const bookingSchema = new mongoose.Schema(
     paymentMethod: {
       type: String,
       enum: ["online", "cash"],
+    },
+
+    // Online payment deadline
+    expiresAt: {
+      type: Date,
+      default: null,
     },
 
     cancellationReason: {
@@ -117,6 +123,13 @@ bookingSchema.index({
   checkIn: 1,
   checkOut: 1,
   status: 1,
+});
+
+// Index for automatic expiry lookup
+bookingSchema.index({
+  status: 1,
+  paymentStatus: 1,
+  expiresAt: 1,
 });
 
 const Booking = mongoose.model("Booking", bookingSchema);
